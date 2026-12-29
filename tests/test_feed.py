@@ -182,13 +182,28 @@ def test_on_the_day_of_the_entrance_exam_the_close_is_an_hour_later():
     assert (bars[0].high, bars[0].close) == (110.0, 110.0)
 
 
-def test_a_day_whose_closing_auction_is_missing_is_left_as_it_is():
-    answers = {
-        "/day": [day("20261229", 105, 140, 104, 135)],
-        "/minute30": [half_hour("20261229090000", 105, 112, 104, 108)],
-    }
+MORNING = half_hour("20261229090000", 105, 112, 104, 108)
+AUCTION = half_hour("20261229153000", 111, 130, 111, 130)
+EVENING = half_hour("20261229193000", 130, 140, 130, 135)
+
+
+@pytest.mark.parametrize(
+    ("candles", "bar"),
+    [
+        # Nobody traded in the closing auction: the last price before it is the close.
+        ([MORNING, EVENING], (105.0, 112.0, 104.0, 108.0, 10.0)),
+        # Nobody traded before it.
+        ([AUCTION, EVENING], (111.0, 111.0, 111.0, 111.0, 10.0)),
+        # Nobody traded after the last of these, or the auction is not in yet: the daily bar has it.
+        ([MORNING], (105.0, 140.0, 104.0, 135.0, 10.0)),
+        # There was no regular trading to go by.
+        ([EVENING], (105.0, 140.0, 104.0, 135.0, 10.0)),
+    ],
+)
+def test_the_close_of_a_stock_that_is_hardly_traded(candles, bar):
+    answers = {"/day": [day("20261229", 105, 140, 104, 135)], "/minute30": candles}
     bars, _ = ask(answers, lambda feed: feed.bars(SEOUL, date(2026, 12, 1), date(2026, 12, 29)))
-    assert bars[0].close == 135.0
+    assert bars == [Bar(date(2026, 12, 29), *bar)]
 
 
 def test_other_histories_need_no_correction():

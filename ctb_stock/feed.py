@@ -171,13 +171,10 @@ class NaverFeed:
         days: dict[date, dict[datetime, dict[str, Any]]] = {}
         for candle in candles:
             moment = datetime.strptime(candle["localDateTime"], "%Y%m%d%H%M%S").replace(tzinfo=KRX.zone)
-            if moment.date() in auctions and moment <= auctions[moment.date()]:
+            if moment.date() in auctions and moment.date() in bars:
                 days.setdefault(moment.date(), {})[moment] = candle
-        return {
-            day: _regular_session(day, list(regular.values()))
-            for day, regular in days.items()
-            if day in bars and auctions[day] in regular
-        }
+        sessions = ((day, _regular_session(day, traded, auctions[day])) for day, traded in days.items())
+        return {day: bar for day, bar in sessions if bar}
 
 
 def _listing(item: dict[str, Any]) -> Listing:
@@ -252,15 +249,23 @@ def _bar(row: dict[str, Any]) -> Bar | None:
     )
 
 
-def _regular_session(day: date, candles: list[dict[str, Any]]) -> Bar:
-    # The last candle starts with the closing auction, and goes on past it.
-    *before, auction = candles
-    opened, close = float(candles[0]["openPrice"]), float(auction["openPrice"])
+def _regular_session(day: date, traded: dict[datetime, dict[str, Any]], auction: datetime) -> Bar | None:
+    """A day up to its closing auction, or None if the daily bar has nothing more than that."""
+    before = [candle for moment, candle in traded.items() if moment < auction]
+    if auction in traded:
+        # This candle starts with the auction, and goes on past it.
+        last, close = [traded[auction]], float(traded[auction]["openPrice"])
+    elif before and len(before) < len(traded):
+        # Nobody traded in the auction, but some did in the evening.
+        last, close = [], float(before[-1]["currentPrice"])
+    else:
+        return None
+    opened = float((before or last)[0]["openPrice"])
     return Bar(
         day=day,
         open=opened,
         high=max(opened, close, *(float(candle["highPrice"]) for candle in before)),
         low=min(opened, close, *(float(candle["lowPrice"]) for candle in before)),
         close=close,
-        volume=float(sum(candle["accumulatedTradingVolume"] for candle in candles)),
+        volume=float(sum(candle["accumulatedTradingVolume"] for candle in before + last)),
     )
