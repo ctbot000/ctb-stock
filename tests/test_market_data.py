@@ -131,7 +131,16 @@ def test_a_missing_day_is_not_asked_for_all_the_time(market, feed, clock):
     assert feed.asked == ["bars 111110"]
 
 
-def test_a_close_stays_as_it_was_first_stored(market, feed, clock):
+def test_a_close_the_feed_corrects_is_corrected_here(market, feed, clock):
+    feed.history[ONE.code] = flat(date(2026, 12, 1), 28, 100.0)
+    run(market.bars(ONE.symbol))
+    feed.history[ONE.code] = [*flat(date(2026, 12, 1), 27, 100.0), *flat(date(2026, 12, 28), 2, 100.5)]
+    clock.to("2026-12-30T07:00")
+    closes = [bar.close for bar in run(market.bars(ONE.symbol))]
+    assert closes == [100.0] * 27 + [100.5] * 2
+
+
+def test_the_close_of_a_korean_stock_stays_as_it_was_first_stored(market, feed, clock):
     feed.history[HANA.code] = flat(date(2026, 12, 1), 28, 100.0)
     run(market.bars(HANA.symbol))
     # Later the feed has the evening's price instead, which is no restatement.

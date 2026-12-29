@@ -15,7 +15,7 @@ from statistics import median
 from .catalog import Catalog
 from .db import Database
 from .feed import Bar, Feed, FeedError, Listing, Quote
-from .markets import MARKETS, SETTLING, Market
+from .markets import KRX, MARKETS, SETTLING, Market
 
 log = logging.getLogger(__name__)
 
@@ -210,9 +210,12 @@ class MarketData:
                     listing.symbol, now.isoformat(), factor,
                 )  # fmt: skip
                 self.on_restated(listing.symbol, factor)
-            # A day already here stays as it is: the feed's version of it can be worse by now.
+            # A close can still be corrected after the first time it is fetched. But a day of a Korean
+            # stock stays as it is: the feed cannot tell the evening from an older day any more.
+            settled = listing.market == KRX.key and listing.kind == "stock"
             self._db.run_many(
-                "INSERT OR IGNORE INTO bars (symbol, day, open, high, low, close, volume) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                f"INSERT OR {'IGNORE' if settled else 'REPLACE'} INTO bars"
+                " (symbol, day, open, high, low, close, volume) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 [(listing.symbol, bar.day.isoformat(), *astuple(bar)[1:]) for bar in fresh],
             )
             self._db.run(
