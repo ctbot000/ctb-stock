@@ -4,6 +4,9 @@ The live feed is the JSON behind Naver Pay Securities' pages. It needs no key an
 Korea and the United States, but it is not a published API: it can change or go away, and
 it grants no right to show its prices to the public. Everything that knows about it is in
 this module, so that a licensed feed can take its place.
+
+Other hosts of the same company have the same prices, but their robots.txt keeps programs
+out: m.stock.naver.com, api.finance.naver.com and fchart.stock.naver.com. They are not used.
 """
 
 from __future__ import annotations
