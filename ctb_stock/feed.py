@@ -64,7 +64,7 @@ class Quote:
     low: Decimal
     volume: int
     traded_at: datetime
-    trading: bool  # the exchange is open and the stock is not halted
+    trading: bool  # the stock can be traded at this price
     fresh_for: timedelta  # how long until it is worth asking again
 
 
@@ -216,9 +216,12 @@ def _quote(symbol: str, item: dict[str, Any], fresh_for: timedelta) -> Quote | N
     if price <= 0:
         return None
     halted = item.get("tradeStopType", {}).get("name", "TRADING") != "TRADING"
+    volume = int(item.get("accumulatedTradingVolumeRaw") or 0)
+
+    # Either can be empty or zero until the first trade of the day. The price is the last close then.
+    traded = volume > 0 and Decimal(item.get("openPriceRaw") or 0) > 0
 
     def or_price(value: str | None) -> Decimal:
-        # Empty or zero until the first trade of the day.
         number = Decimal(value or 0)
         return number if number > 0 else price
 
@@ -229,9 +232,9 @@ def _quote(symbol: str, item: dict[str, Any], fresh_for: timedelta) -> Quote | N
         open=or_price(item.get("openPriceRaw")),
         high=or_price(item.get("highPriceRaw")),
         low=or_price(item.get("lowPriceRaw")),
-        volume=int(item.get("accumulatedTradingVolumeRaw") or 0),
+        volume=volume,
         traded_at=datetime.fromisoformat(item["localTradedAt"]).astimezone(UTC),
-        trading=item["marketStatus"] == "OPEN" and not halted,
+        trading=item["marketStatus"] == "OPEN" and traded and not halted,
         fresh_for=fresh_for,
     )
 

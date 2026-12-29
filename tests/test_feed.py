@@ -62,8 +62,17 @@ def test_an_american_price_goes_by_the_feed_s_code():
     assert asked[0].path == "/api/realtime/worldstock/stock/TWOb"
 
 
-@pytest.mark.parametrize("changes", [{"marketStatus": "CLOSE"}, {"tradeStopType": {"name": "HALTED"}}])
-def test_nothing_trades_when_closed_or_halted(changes):
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"marketStatus": "CLOSE"},
+        {"tradeStopType": {"name": "HALTED"}},
+        # Open, but not traded yet. The price is the last close, whatever time the feed gives it.
+        {"accumulatedTradingVolumeRaw": ""},
+        {"openPriceRaw": "0"},
+    ],
+)
+def test_a_stock_can_only_be_traded_when_it_is(changes):
     assert not quote(**changes)[0].trading
 
 

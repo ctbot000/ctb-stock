@@ -4,10 +4,10 @@ from datetime import date
 
 import pytest
 
-from ctb_stock.feed import FeedError, Listing
+from ctb_stock.feed import Bar, FeedError, Listing
 from ctb_stock.market_data import UnknownStock
 
-from .conftest import HANA, ONE, flat, quote_of
+from .conftest import CATALOG, HANA, ONE, flat, quote_of
 
 THREE = Listing("333330", "333330", "Set Test", "KRX", "KOSPI")
 
@@ -33,7 +33,56 @@ def test_prices_are_seldom_asked_for_after_hours(market, feed, clock):
     run(market.quotes([HANA.symbol]))
     clock.move(minutes=9)
     run(market.quotes([HANA.symbol]))
-    assert len(feed.asked) == 1
+    assert feed.asked.count("quotes 111110") == 1
+
+
+def test_after_hours_a_korean_stock_has_the_price_of_the_closing_bell(market, feed, clock):
+    feed.history[HANA.code] = [
+        *flat(date(2026, 12, 1), 28, 98.0),
+        Bar(date(2026, 12, 29), open=99.0, high=103.0, low=97.0, close=100.0, volume=5000.0),
+    ]
+    feed.prices[HANA.code] = quote_of(HANA, 104, 98, traded_at=clock())
+
+    def seen_at(moment):
+        clock.to(moment)
+        return run(market.quotes([HANA.symbol]))[HANA.symbol]
+
+    # In the first half-hour the feed still has it. Its history has not been asked for yet.
+    found = seen_at("2026-12-29T15:59")
+    assert (found.price, found.trading, feed.asked) == (104, False, ["quotes 111110"])
+    for moment in ("2026-12-29T16:00", "2026-12-30T08:59"):
+        found = seen_at(moment)
+        assert (found.price, found.previous, found.trading) == (100, 98, False)
+        assert (found.open, found.high, found.low, found.volume) == (99, 103, 97, 5000)
+        assert found.traded_at.isoformat() == "2026-12-29T06:30:00+00:00"
+    assert seen_at("2026-12-30T09:00").price == 104
+
+
+def test_after_hours_without_a_history_there_is_only_the_price_of_the_feed(market, feed, clock, monkeypatch):
+    async def broken(listing, first, last):
+        raise FeedError("no history")
+
+    monkeypatch.setattr(feed, "bars", broken)
+    feed.prices[HANA.code] = quote_of(HANA, 104, 98)
+    clock.to("2026-12-29T18:00")
+    found = run(market.quotes([HANA.symbol]))[HANA.symbol]
+    assert (found.price, found.trading) == (104, False)
+
+
+def test_after_hours_other_prices_are_those_of_the_feed(market, feed, clock):
+    index = CATALOG.indexes[0]
+    feed.prices = {ONE.code: quote_of(ONE, 10), index.code: quote_of(index, 3000)}
+    clock.to("2026-12-29T18:00")
+    found = run(market.quotes([ONE.symbol, index.symbol]))
+    assert [(quote.price, quote.trading) for quote in found.values()] == [(10, False), (3000, False)]
+    assert not any(asked.startswith("bars") for asked in feed.asked)
+
+
+def test_a_feed_that_never_closes_has_its_prices_at_all_hours(market, feed, clock):
+    feed.always_open = True
+    feed.prices[HANA.code] = quote_of(HANA, 104, 98)
+    clock.to("2026-12-29T18:00")
+    assert run(market.quotes([HANA.symbol])) == {HANA.symbol: feed.prices[HANA.code]}
 
 
 def test_an_order_never_gets_an_older_price(market, feed, clock):

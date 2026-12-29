@@ -115,7 +115,7 @@ These were tried on 36 of the stocks and left out, because they made forecasts o
 
 - A new account gets ₩10,000,000 for Korea and $10,000 for the US. The two are kept apart and nothing is exchanged.
 - Orders are for whole shares, without credit or short selling.
-- They are filled during regular hours only (09:00–15:30 in Seoul, 09:30–16:00 in New York), in full, at the latest price. **A real order would pay the spread, and a large one would move the price.**
+- They are filled during regular hours only (09:00–15:30 in Seoul, 09:30–16:00 in New York), in full, at the latest price, once the stock has been traded that day. **A real order would pay the spread, and a large one would move the price.**
 - Waiting orders are looked at every 5 seconds, until they are filled or cancelled. Those placed while a market is closed wait for it to open.
 - Korea: 0.015% commission, and 0.20% tax when selling (the rate of 2026, here charged on ETFs too, which are exempt). US: 0.10% commission.
 - Dividends are not paid.

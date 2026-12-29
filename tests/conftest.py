@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import pytest
 
@@ -41,9 +43,9 @@ class Clock:
 timezone_of_seoul = datetime.fromisoformat("2026-01-01T00:00+09:00").tzinfo
 
 
-def quote_of(listing: Listing, price: str | int, previous: str | int | None = None, trading: bool = True) -> Quote:
+def quote_of(listing: Listing, price: str | int, previous: str | int | None = None, **changes: Any) -> Quote:
     price = Decimal(price)
-    return Quote(
+    quote = Quote(
         symbol=listing.symbol,
         price=price,
         previous=price if previous is None else Decimal(previous),
@@ -52,9 +54,10 @@ def quote_of(listing: Listing, price: str | int, previous: str | int | None = No
         low=price,
         volume=1000,
         traded_at=datetime(2026, 12, 29, 1, 0, tzinfo=UTC),
-        trading=trading,
+        trading=True,
         fresh_for=timedelta(seconds=5),
     )
+    return replace(quote, **changes)
 
 
 def flat(first: date, count: int, close: float) -> list[Bar]:

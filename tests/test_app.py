@@ -256,8 +256,12 @@ def test_an_order_after_hours_waits_for_the_opening(client, feed, clock):
     service = client.app.state.service
     client.portal.call(service.fill_open_orders)
     assert client.get("/api/orders").json()[0]["status"] == "open"
-    clock.to("2026-12-29T23:31")
-    feed.prices[ONE.code] = quote_of(ONE, "26.00")
+    clock.to("2026-12-29T23:30")
+    feed.prices[ONE.code] = quote_of(ONE, "25.50")  # still the last close
+    client.portal.call(service.fill_open_orders)
+    assert client.get("/api/orders").json()[0]["status"] == "open"
+    clock.move(seconds=5)
+    feed.prices[ONE.code] = quote_of(ONE, "26.00", traded_at=clock())
     client.portal.call(service.fill_open_orders)
     filled = client.get("/api/orders").json()[0]
     assert (filled["status"], filled["fill_price"]) == ("filled", 26)

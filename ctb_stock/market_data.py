@@ -7,8 +7,10 @@ import logging
 import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
+from contextlib import suppress
 from dataclasses import astuple, fields, replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from fractions import Fraction
 from statistics import median
 
@@ -124,7 +126,7 @@ class MarketData:
         return list(found.values())[:limit]
 
     async def quotes(self, symbols: Iterable[str], fetched_after: datetime | None = None) -> dict[str, Quote]:
-        """The latest prices, of the symbols that have one."""
+        """The latest prices from regular hours, of the symbols that have one."""
         symbols = list(dict.fromkeys(symbols))
         async with self._quoting:
             due = [s for s in symbols if self._quote_is_due(s, fetched_after)]
@@ -136,7 +138,29 @@ class MarketData:
                     log.warning("No new prices: %s", error)
                     if fetched_after or not any(s in self._quotes for s in symbols):
                         raise
-        return {s: self._quotes[s] for s in symbols if s in self._quotes}
+        return {s: await self._in_regular_hours(self._quotes[s]) for s in symbols if s in self._quotes}
+
+    async def _in_regular_hours(self, quote: Quote) -> Quote:
+        """A price without what the feed makes of it at other hours.
+
+        Korean stocks go on trading in the evening, and all the feed has then is that price.
+        """
+        listing, now = self.known(quote.symbol), self._now()
+        market = MARKETS[listing.market]
+        if self._feed.always_open:
+            return quote
+        day = market.last_begun(now)
+        if market.is_open(now):
+            # Right after the opening bell it can still be the last close.
+            return replace(quote, trading=quote.trading and quote.traded_at >= market.opens_at(day))
+        quote = replace(quote, trading=False)
+        # Until the day is finished, the feed still has the official close.
+        if not _trades_in_the_evening(listing) or day != market.last_finished(now):
+            return quote
+        with suppress(FeedError):
+            await self._catch_up(listing)
+        bars = self.stored_bars(listing.symbol, day - timedelta(days=30))
+        return _at_the_bell(quote, bars) if bars and bars[-1].day == day else quote
 
     async def _fetch_quotes(self, listings: list[Listing]) -> None:
         # The moment before asking, so that a price is never taken for newer than it is.
@@ -163,10 +187,13 @@ class MarketData:
     async def bars(self, symbol: str) -> list[Bar]:
         """Every finished trading day of the last ten years, oldest first."""
         listing = await self.listing(symbol)
+        await self._catch_up(listing)
+        return self.stored_bars(listing.symbol)
+
+    async def _catch_up(self, listing: Listing) -> None:
         async with self._refreshing[listing.symbol]:
             if self._history_is_due(listing):
                 await self._refresh(listing)
-        return self.stored_bars(listing.symbol)
 
     def stored_bars(self, symbol: str, since: date | None = None) -> list[Bar]:
         rows = self._db.all(
@@ -212,9 +239,8 @@ class MarketData:
                 self.on_restated(listing.symbol, factor)
             # A close can still be corrected after the first time it is fetched. But a day of a Korean
             # stock stays as it is: the feed cannot tell the evening from an older day any more.
-            settled = listing.market == KRX.key and listing.kind == "stock"
             self._db.run_many(
-                f"INSERT OR {'IGNORE' if settled else 'REPLACE'} INTO bars"
+                f"INSERT OR {'IGNORE' if _trades_in_the_evening(listing) else 'REPLACE'} INTO bars"
                 " (symbol, day, open, high, low, close, volume) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 [(listing.symbol, bar.day.isoformat(), *astuple(bar)[1:]) for bar in fresh],
             )
@@ -246,3 +272,22 @@ class MarketData:
                 async with self._refreshing[quote.symbol]:
                     await self._refresh(listing)
         return False
+
+
+def _trades_in_the_evening(listing: Listing) -> bool:
+    return listing.market == KRX.key and listing.kind == "stock"
+
+
+def _at_the_bell(quote: Quote, bars: list[Bar]) -> Quote:
+    """The price of a Korean stock when the last of its days closed."""
+    *before, last = bars
+    return replace(
+        quote,
+        price=Decimal(str(last.close)),
+        previous=Decimal(str(before[-1].close)) if before else quote.previous,
+        open=Decimal(str(last.open)),
+        high=Decimal(str(last.high)),
+        low=Decimal(str(last.low)),
+        volume=int(last.volume),
+        traded_at=KRX.closes_at(last.day),
+    )

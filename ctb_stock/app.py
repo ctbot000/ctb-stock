@@ -74,9 +74,8 @@ class Service:
                     await self.fill(order["id"], quote)
 
     async def fill(self, order_id: int, quote: Quote) -> None:
-        """Fills an order if it can be: in regular hours, at a price for shares as they are held here."""
-        market = MARKETS[self.broker.order(order_id)["market"]]
-        if quote.trading and self.market.is_open(market) and await self.market.is_consistent(quote):
+        """Fills an order if it can be, at a price for shares as they are held here."""
+        if quote.trading and await self.market.is_consistent(quote):
             self.broker.fill(order_id, quote)
 
     async def forecast_followed_stocks(self) -> None:
