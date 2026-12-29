@@ -1,0 +1,11 @@
+*
+!ctb_stock
+ctb_stock/static
+!web
+web/node_modules
+web/test-results
+web/playwright-report
+!pyproject.toml
+!README.md
+!LICENSE
+**/__pycache__

@@ -1,0 +1,15 @@
+.claude/
+.env
+.hypothesis/
+.pytest_cache/
+.ruff_cache/
+.venv/
+__pycache__/
+*.egg-info/
+/build/
+/dist/
+/data/
+/ctb_stock/static/
+node_modules/
+/web/test-results/
+/web/playwright-report/

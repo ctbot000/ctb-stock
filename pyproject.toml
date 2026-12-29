@@ -1,0 +1,55 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ctb-stock"
+version = "1.0.0"
+description = "A self-hosted web service for stock price forecasts with an honest track record, and trading with virtual money at real prices."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+  "argon2-cffi>=25.1",
+  "exchange-calendars>=4.13",
+  "fastapi>=0.130",
+  "httpx2>=2.18",
+  "limits>=5.0",
+  "numpy>=2.1",
+  "pydantic-settings>=2.6",
+  "scikit-learn>=1.6",
+  "uvicorn[standard]>=0.34",
+]
+
+[project.optional-dependencies]
+dev = ["hypothesis>=6.150", "pytest>=9.0", "ruff>=0.17"]
+
+[project.scripts]
+ctb-stock = "ctb_stock.__main__:main"
+
+[project.urls]
+Repository = "https://github.com/ctbot000/ctb-stock"
+
+[tool.hatch.build.targets.wheel]
+packages = ["ctb_stock"]
+# The built web interface, which git leaves out.
+artifacts = ["ctb_stock/static/**"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["error::DeprecationWarning:ctb_stock"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "ASYNC", "S"]
+ignore = [
+  "RUF001", # Korean text and the won sign are meant as they are
+  "S101",   # assert is for what cannot happen
+  "S608",   # only column names are put into SQL, never values
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]

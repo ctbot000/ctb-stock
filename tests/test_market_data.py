@@ -1,0 +1,178 @@
+import asyncio
+from dataclasses import replace
+from datetime import date
+
+import pytest
+
+from ctb_stock.feed import FeedError, Listing
+from ctb_stock.market_data import UnknownStock
+
+from .conftest import HANA, ONE, flat, quote_of
+
+THREE = Listing("333330", "333330", "Set Test", "KRX", "KOSPI")
+
+
+def run(work):
+    return asyncio.run(work)
+
+
+def test_prices_are_shared_until_they_are_old(market, feed, clock):
+    feed.prices[HANA.code] = quote_of(HANA, 100)
+    assert run(market.quotes([HANA.symbol]))[HANA.symbol].price == 100
+    clock.move(seconds=4)
+    run(market.quotes([HANA.symbol]))
+    assert len(feed.asked) == 1
+    clock.move(seconds=1)
+    run(market.quotes([HANA.symbol]))
+    assert len(feed.asked) == 2
+
+
+def test_prices_are_seldom_asked_for_after_hours(market, feed, clock):
+    feed.prices[HANA.code] = quote_of(HANA, 100)
+    clock.to("2026-12-29T20:00")
+    run(market.quotes([HANA.symbol]))
+    clock.move(minutes=9)
+    run(market.quotes([HANA.symbol]))
+    assert len(feed.asked) == 1
+
+
+def test_an_order_never_gets_an_older_price(market, feed, clock):
+    feed.prices[HANA.code] = quote_of(HANA, 100)
+    run(market.quotes([HANA.symbol]))
+    clock.move(milliseconds=1)
+    feed.prices[HANA.code] = quote_of(HANA, 101)
+    assert run(market.quotes([HANA.symbol], fetched_after=clock()))[HANA.symbol].price == 101
+    clock.move(milliseconds=1)
+    feed.down = True
+    with pytest.raises(FeedError):
+        run(market.quotes([HANA.symbol], fetched_after=clock()))
+
+
+def test_the_last_prices_stay_while_the_feed_is_down(market, feed, clock):
+    feed.prices[HANA.code] = quote_of(HANA, 100)
+    run(market.quotes([HANA.symbol]))
+    clock.move(minutes=1)
+    feed.down = True
+    assert run(market.quotes([HANA.symbol, ONE.symbol])).keys() == {HANA.symbol}
+    with pytest.raises(FeedError):
+        run(market.quotes([ONE.symbol]))
+
+
+def test_prices_are_kept_when_only_another_stock_cannot_be_looked_up(market, feed, monkeypatch):
+    async def broken(text):
+        raise FeedError("search is down")
+
+    monkeypatch.setattr(feed, "search", broken)
+    feed.prices[HANA.code] = quote_of(HANA, 100)
+    assert run(market.quotes([HANA.symbol, ONE.symbol])).keys() == {HANA.symbol}
+
+
+def test_a_stock_is_looked_up_once(market, feed):
+    feed.listings.append(THREE)
+    assert run(market.listing(" 333330 ")) == THREE
+    assert run(market.listing("333330")) == THREE
+    assert feed.asked == ["search 333330"]
+
+
+@pytest.mark.parametrize("symbol", ["", "../etc", "A" * 13, "하이브", "A B"])
+def test_what_cannot_be_a_symbol_is_not_looked_up(market, feed, symbol):
+    with pytest.raises(UnknownStock):
+        run(market.listing(symbol))
+    assert feed.asked == []
+
+
+def test_a_near_match_is_not_the_stock(market, feed):
+    feed.listings.append(replace(THREE, name="4444 Holdings"))
+    with pytest.raises(UnknownStock):
+        run(market.listing("4444"))
+
+
+def test_search_finds_known_stocks_even_without_the_feed(market, feed):
+    feed.down = True
+    assert run(market.search("hana")) == [HANA]
+    assert run(market.search("100%")) == []
+    assert run(market.search("  ")) == []
+
+
+def test_history_is_fetched_once_a_day(market, feed, clock):
+    feed.history[HANA.code] = flat(date(2026, 12, 1), 60, 100.0)
+    assert run(market.bars(HANA.symbol))[-1].day == date(2026, 12, 28)  # not the day still going on
+    clock.move(hours=1)
+    run(market.bars(HANA.symbol))
+    assert feed.asked == ["bars 111110"]
+    clock.to("2026-12-29T16:00")
+    assert run(market.bars(HANA.symbol))[-1].day == date(2026, 12, 29)
+
+
+def test_a_day_still_going_on_is_not_history_even_if_the_feed_has_it(market, feed, monkeypatch):
+    async def everything(listing, first, last):
+        return flat(date(2026, 12, 1), 29, 100.0)
+
+    monkeypatch.setattr(feed, "bars", everything)
+    assert run(market.bars(HANA.symbol))[-1].day == date(2026, 12, 28)
+
+
+def test_history_is_fetched_once_for_everyone_waiting(market, feed):
+    feed.history[HANA.code] = flat(date(2026, 12, 1), 28, 100.0)
+
+    async def both():
+        return await asyncio.gather(market.bars(HANA.symbol), market.bars(HANA.symbol))
+
+    first, second = run(both())
+    assert first == second
+    assert feed.asked == ["bars 111110"]
+
+
+def test_a_missing_day_is_not_asked_for_all_the_time(market, feed, clock):
+    feed.history[HANA.code] = flat(date(2026, 12, 1), 10, 100.0)
+    for _ in range(3):
+        run(market.bars(HANA.symbol))
+        clock.move(minutes=4)
+    assert feed.asked == ["bars 111110"]
+
+
+def test_a_close_stays_as_it_was_first_stored(market, feed, clock):
+    feed.history[HANA.code] = flat(date(2026, 12, 1), 28, 100.0)
+    run(market.bars(HANA.symbol))
+    # Later the feed has the evening's price instead, which is no restatement.
+    feed.history[HANA.code] = flat(date(2026, 12, 1), 29, 101.0)
+    clock.to("2026-12-29T17:00")
+    closes = [bar.close for bar in run(market.bars(HANA.symbol))]
+    assert closes == [100.0] * 28 + [101.0]
+
+
+def test_a_split_restates_history_and_holdings(market, broker, trader, feed, clock):
+    feed.history[HANA.code] = flat(date(2026, 12, 1), 28, 5000.0)
+    run(market.bars(HANA.symbol))
+    broker.fill(broker.place(trader, HANA, "buy", "market", 7, None, quote_of(HANA, 5000)), quote_of(HANA, 5000))
+    clock.to("2026-12-30T09:30")
+    split = quote_of(HANA, 1010, previous=1000)
+    # The feed's history lags: the new price is not to be traded on yet.
+    assert not run(market.is_consistent(split))
+    feed.history[HANA.code] = flat(date(2026, 12, 1), 29, 1000.0)
+    assert run(market.is_consistent(split))
+    assert broker.position(trader, HANA.symbol)["quantity"] == 35
+    assert {bar.close for bar in run(market.bars(HANA.symbol))} == {1000.0}
+
+
+def test_a_large_move_is_not_a_split(market, feed):
+    feed.history[HANA.code] = flat(date(2026, 12, 1), 28, 1000.0)
+    run(market.bars(HANA.symbol))
+    assert run(market.is_consistent(quote_of(HANA, 500, previous=1000)))
+
+
+def test_a_stock_is_followed_to_another_exchange(market, feed, clock):
+    feed.listings[feed.listings.index(ONE)] = moved = replace(ONE, code="ONE.N", exchange="NYSE", name="원 테스트")
+    feed.prices[moved.code] = quote_of(ONE, 10)
+    feed.history[moved.code] = flat(date(2026, 12, 1), 28, 10.0)
+    assert run(market.quotes([ONE.symbol]))[ONE.symbol].price == 10
+    assert market.known(ONE.symbol) == replace(moved, name=ONE.name)
+    assert len(run(market.bars(ONE.symbol))) == 28
+
+
+def test_a_stock_that_is_gone_is_not_sought_all_the_time(market, feed, clock):
+    feed.listings.remove(ONE)
+    for _ in range(3):
+        assert run(market.quotes([ONE.symbol])) == {}
+        clock.move(seconds=30)
+    assert feed.asked.count("search ONE") == 1
